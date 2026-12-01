@@ -28,12 +28,11 @@ jobs:
         id: source
         shell: pwsh
         run: |
-          $zip = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "Sandogh_Emam_Hossein_*.zip" |
-            Where-Object { $_.Name -notmatch "Build_Output" } |
+          $zip = Get-ChildItem $env:GITHUB_WORKSPACE -Filter "Sandogh_Emam_Hossein_*.zip" |
             Select-Object -First 1
 
           if (-not $zip) {
-            throw "Source ZIP was not found in repository root."
+            throw "Source ZIP not found."
           }
 
           "zip=$($zip.FullName)" >> $env:GITHUB_OUTPUT
@@ -42,8 +41,10 @@ jobs:
         shell: pwsh
         run: |
           $destination = "$env:RUNNER_TEMP\SandoghSource"
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          Expand-Archive -Path "${{ steps.source.outputs.zip }}" -DestinationPath $destination -Force
+          New-Item -ItemType Directory -Force $destination | Out-Null
+
+          Expand-Archive "${{ steps.source.outputs.zip }}" $destination -Force
+
           "SOURCE_DIR=$destination" >> $env:GITHUB_ENV
 
       - name: Locate solution
@@ -53,10 +54,19 @@ jobs:
             Select-Object -First 1
 
           if (-not $solution) {
-            throw "SandoghEmamHossein.sln not found."
+            throw "Solution file not found."
           }
 
           "SOLUTION=$($solution.FullName)" >> $env:GITHUB_ENV
+
+          $project = Get-ChildItem (Split-Path $solution.FullName) -Filter "SandoghEmamHossein.csproj" -Recurse |
+            Select-Object -First 1
+
+          if (-not $project) {
+            throw "Project file not found."
+          }
+
+          "PROJECT_DIR=$($project.Directory.FullName)" >> $env:GITHUB_ENV
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -73,24 +83,93 @@ jobs:
         shell: pwsh
         run: |
           $output = "$env:GITHUB_WORKSPACE\Build_Output\${{ matrix.architecture }}"
-          New-Item -ItemType Directory -Force -Path $output | Out-Null
 
-          msbuild "$env:SOLUTION" `
+          New-Item -ItemType Directory -Force $output | Out-Null
+
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" `
             /m `
             /p:Configuration=Release `
-            '/p:Platform=Any CPU' `
+            '/p:Platform=AnyCPU' `
             /p:PlatformTarget=${{ matrix.architecture }} `
             /p:OutputPath="$output\" `
             /verbosity:minimal
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Build failed for ${{ matrix.architecture }}"
+            throw "Build failed."
           }
 
-      - name: Upload build artifact
+      - name: Prepare Portable Package
+        shell: pwsh
+        run: |
+          $source = "$env:GITHUB_WORKSPACE\Build_Output\${{ matrix.architecture }}"
+          $portable = "$env:GITHUB_WORKSPACE\Portable-${{ matrix.architecture }}"
+
+          if (-not (Test-Path "$source\SandoghEmamHossein.exe")) {
+            throw "Application EXE not found."
+          }
+
+          New-Item -ItemType Directory -Force "$portable\Data" | Out-Null
+          New-Item -ItemType Directory -Force "$portable\Backups" | Out-Null
+
+          Copy-Item "$source\*" $portable -Recurse -Force
+
+          @"
+          @echo off
+          cd /d "%~dp0"
+          start "" "SandoghEmamHossein.exe"
+          "@ | Set-Content "$portable\Run.bat" -Encoding ASCII
+
+          Compress-Archive `
+            -Path "$portable\*" `
+            -DestinationPath "$env:GITHUB_WORKSPACE\Sandogh-Portable-${{ matrix.architecture }}.zip" `
+            -Force
+
+      - name: Prepare Installer
+        shell: pwsh
+        run: |
+          $iss = Get-ChildItem $env:SOURCE_DIR -Filter "*.iss" -Recurse |
+            Select-Object -First 1
+
+          if (-not $iss) {
+            Write-Host "Inno Setup script not found. Installer will not be generated."
+            exit 0
+          }
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler not found."
+          }
+
+          & $iscc $iss.FullName
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Installer build failed."
+          }
+
+      - name: Upload Application Build
         uses: actions/upload-artifact@v4
         with:
-          name: Sandogh-Emam-Hossein-${{ matrix.architecture }}
+          name: Sandogh-Build-${{ matrix.architecture }}
           path: Build_Output/${{ matrix.architecture }}/
           if-no-files-found: error
 
+      - name: Upload Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Portable-${{ matrix.architecture }}
+          path: Sandogh-Portable-${{ matrix.architecture }}.zip
+          if-no-files-found: error
+
+      - name: Upload Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Installer-${{ matrix.architecture }}
+          path: |
+            ${{ env.SOURCE_DIR }}/installer/Output/*.exe
+            ${{ env.SOURCE_DIR }}/Output/*.exe
+          if-no-files-found: warn
