@@ -1,4 +1,4 @@
-name: Build Sandogh for Windows 7, 10 and 11
+name: Build Sandogh for Windows 7, 10 and 11 (x86 + x64 + Portable)
 
 on:
   workflow_dispatch:
@@ -31,34 +31,68 @@ jobs:
           }
           "SOLUTION_DIR=$($solution.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
           "PROJECT_DIR=$(Join-Path $solution.Directory.FullName 'src\SandoghEmamHossein')" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PACKAGE_DIR=$(Join-Path $env:RUNNER_TEMP 'sandogh-packages')" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
       - name: Restore NuGet packages
         shell: pwsh
-        run: msbuild "$env:SOLUTION_DIR\SandoghEmamHossein.sln" /t:Restore /p:RestoreIgnoreFailedSources=false
+        run: msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /t:Restore /p:RestoreIgnoreFailedSources=false
 
-      - name: Build x86 (32-bit)
+      - name: Build x86
         shell: pwsh
         run: |
-          msbuild "$env:SOLUTION_DIR\src\SandoghEmamHossein\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x86 /p:OutputPath=bin\Release\x86\
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x86 /p:Prefer32Bit=false "/p:OutputPath=bin\Release\x86\"
 
-      - name: Build x64 (64-bit)
+      - name: Build x64
         shell: pwsh
         run: |
-          msbuild "$env:SOLUTION_DIR\src\SandoghEmamHossein\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x64 /p:OutputPath=bin\Release\x64\
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x64 /p:Prefer32Bit=false "/p:OutputPath=bin\Release\x64\"
 
-      - name: Upload 32-bit build
+      - name: Package portable folders and ZIP files
+        shell: pwsh
+        run: |
+          $package = $env:PACKAGE_DIR
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          foreach ($arch in @('x86','x64')) {
+            $source = Join-Path $env:PROJECT_DIR "bin\Release\$arch"
+            if (-not (Test-Path (Join-Path $source 'SandoghEmamHossein.exe'))) {
+              throw "Executable not found for $arch at $source"
+            }
+            $portable = Join-Path $package "Sandogh-Portable-$arch"
+            New-Item -ItemType Directory -Force -Path $portable | Out-Null
+            Copy-Item -Path (Join-Path $source '*') -Destination $portable -Recurse -Force
+            New-Item -ItemType File -Path (Join-Path $portable 'portable.flag') -Force | Out-Null
+            New-Item -ItemType Directory -Force -Path (Join-Path $portable 'Data') | Out-Null
+            @"
+          نسخه قابل‌حمل صندوق امام حسین(ع) - $arch
+          اجرا: SandoghEmamHossein.exe
+          دیتابیس این نسخه در پوشه Data کنار برنامه ذخیره می‌شود.
+          برای حفظ اطلاعات، کل پوشه را جابه‌جا یا حذف نکنید و از آن نسخه پشتیبان بگیرید.
+          پیش‌نیاز: Windows 7 SP1 / Windows 10 / Windows 11 و .NET Framework 4.8.
+          برای ویندوز ۳۲ بیتی از بسته x86 استفاده کنید؛ برای ویندوز ۶۴ بیتی بسته x64 مناسب است.
+          "@ | Set-Content -Path (Join-Path $portable 'راهنمای اجرا.txt') -Encoding UTF8
+            Compress-Archive -Path (Join-Path $portable '*') -DestinationPath (Join-Path $package "Sandogh-Portable-$arch.zip") -Force
+          }
+
+      - name: Upload x86 build output
         uses: actions/upload-artifact@v4
         with:
-          name: SandoghEmamHossein-Windows-x86
+          name: SandoghEmamHossein-Windows-x86-Build
           path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x86/
           if-no-files-found: error
 
-      - name: Upload 64-bit build
+      - name: Upload x64 build output
         uses: actions/upload-artifact@v4
         with:
-          name: SandoghEmamHossein-Windows-x64
+          name: SandoghEmamHossein-Windows-x64-Build
           path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x64/
+          if-no-files-found: error
+
+      - name: Upload portable packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: SandoghEmamHossein-Portable-x86-x64
+          path: ${{ runner.temp }}/sandogh-packages/*.zip
           if-no-files-found: error
