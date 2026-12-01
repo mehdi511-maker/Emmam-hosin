@@ -1,0 +1,79 @@
+name: Build Sandogh for Windows 7, 10 and 11 (x86 + x64 + Portable)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Sandogh_Emam_Hossein_Win7_Win10_Win11_Portable.zip'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'Sandogh_Emam_Hossein_Win7_Win10_Win11_Portable.zip'
+          if (-not (Test-Path $zip)) { throw "Project ZIP not found in repository root." }
+          $destination = Join-Path $env:RUNNER_TEMP 'sandogh-source'
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath $destination -Force
+          $solution = Get-ChildItem -Path $destination -Filter 'SandoghEmamHossein.sln' -Recurse | Select-Object -First 1
+          if (-not $solution) { throw "Solution file not found inside ZIP." }
+          "PROJECT_DIR=$(Join-Path $solution.Directory.FullName 'src\SandoghEmamHossein')" | Out-File $env:GITHUB_ENV -Append
+          "PACKAGE_DIR=$(Join-Path $env:RUNNER_TEMP 'sandogh-packages')" | Out-File $env:GITHUB_ENV -Append
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Restore packages for x86 and x64
+        shell: pwsh
+        run: |
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /t:Restore /p:Configuration=Release '/p:RuntimeIdentifiers=win-x86;win-x64'
+
+      - name: Build x86
+        shell: pwsh
+        run: |
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x86 /p:RuntimeIdentifier=win-x86 /p:Prefer32Bit=false "/p:OutputPath=bin\Release\x86\"
+
+      - name: Build x64
+        shell: pwsh
+        run: |
+          msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x64 /p:RuntimeIdentifier=win-x64 /p:Prefer32Bit=false "/p:OutputPath=bin\Release\x64\"
+
+      - name: Package portable ZIPs
+        shell: pwsh
+        run: |
+          $package = $env:PACKAGE_DIR
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          foreach ($arch in @('x86','x64')) {
+            $source = Join-Path $env:PROJECT_DIR "bin\Release\$arch"
+            if (-not (Test-Path (Join-Path $source 'SandoghEmamHossein.exe'))) { throw "EXE missing for $arch." }
+            $portable = Join-Path $package "Sandogh-Portable-$arch"
+            New-Item -ItemType Directory -Force -Path $portable | Out-Null
+            Copy-Item (Join-Path $source '*') $portable -Recurse -Force
+            New-Item -ItemType File -Path (Join-Path $portable 'portable.flag') -Force | Out-Null
+            New-Item -ItemType Directory -Force -Path (Join-Path $portable 'Data') | Out-Null
+            "Portable build $arch. Run SandoghEmamHossein.exe. Keep the whole folder; database is stored in Data. Requires Windows 7 SP1/10/11 and .NET Framework 4.8." | Set-Content (Join-Path $portable 'README.txt') -Encoding UTF8
+            Compress-Archive (Join-Path $portable '*') (Join-Path $package "Sandogh-Portable-$arch.zip") -Force
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Portable-x86-x64
+          path: ${{ runner.temp }}/sandogh-packages/*.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Build-x86
+          path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x86/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Build-x64
+          path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x64/
+          if-no-files-found: error
