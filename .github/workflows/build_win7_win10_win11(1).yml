@@ -1,0 +1,64 @@
+name: Build Sandogh for Windows 7, 10 and 11
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Sandogh_Emam_Hossein_Win7_Win10_Win11.zip'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'Sandogh_Emam_Hossein_Win7_Win10_Win11.zip'
+          if (-not (Test-Path $zip)) {
+            throw "ZIP file not found at repository root: Sandogh_Emam_Hossein_Win7_Win10_Win11.zip"
+          }
+          $destination = Join-Path $env:RUNNER_TEMP 'sandogh-source'
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath $destination -Force
+          $solution = Get-ChildItem -Path $destination -Filter 'SandoghEmamHossein.sln' -Recurse |
+            Select-Object -First 1
+          if (-not $solution) {
+            throw "SandoghEmamHossein.sln was not found inside the ZIP."
+          }
+          "SOLUTION_DIR=$($solution.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PROJECT_DIR=$(Join-Path $solution.Directory.FullName 'src\SandoghEmamHossein')" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: msbuild "$env:SOLUTION_DIR\SandoghEmamHossein.sln" /t:Restore /p:RestoreIgnoreFailedSources=false
+
+      - name: Build x86 (32-bit)
+        shell: pwsh
+        run: |
+          msbuild "$env:SOLUTION_DIR\src\SandoghEmamHossein\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x86 /p:OutputPath=bin\Release\x86\
+
+      - name: Build x64 (64-bit)
+        shell: pwsh
+        run: |
+          msbuild "$env:SOLUTION_DIR\src\SandoghEmamHossein\SandoghEmamHossein.csproj" /m /p:Configuration=Release /p:PlatformTarget=x64 /p:OutputPath=bin\Release\x64\
+
+      - name: Upload 32-bit build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SandoghEmamHossein-Windows-x86
+          path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x86/
+          if-no-files-found: error
+
+      - name: Upload 64-bit build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SandoghEmamHossein-Windows-x64
+          path: ${{ runner.temp }}/sandogh-source/**/bin/Release/x64/
+          if-no-files-found: error
