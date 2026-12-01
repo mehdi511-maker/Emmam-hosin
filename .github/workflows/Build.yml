@@ -1,1 +1,96 @@
 
+name: Build Sandogh Emam Hossein
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x86, x64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate source ZIP
+        id: source
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "Sandogh_Emam_Hossein_*.zip" |
+            Where-Object { $_.Name -notmatch "Build_Output" } |
+            Select-Object -First 1
+
+          if (-not $zip) {
+            throw "Source ZIP was not found in repository root."
+          }
+
+          "zip=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          $destination = "$env:RUNNER_TEMP\SandoghSource"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Expand-Archive -Path "${{ steps.source.outputs.zip }}" -DestinationPath $destination -Force
+          "SOURCE_DIR=$destination" >> $env:GITHUB_ENV
+
+      - name: Locate solution
+        shell: pwsh
+        run: |
+          $solution = Get-ChildItem $env:SOURCE_DIR -Filter "SandoghEmamHossein.sln" -Recurse |
+            Select-Object -First 1
+
+          if (-not $solution) {
+            throw "SandoghEmamHossein.sln not found."
+          }
+
+          "SOLUTION=$($solution.FullName)" >> $env:GITHUB_ENV
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: |
+          nuget restore "$env:SOLUTION"
+
+      - name: Build application
+        shell: pwsh
+        run: |
+          $output = "$env:GITHUB_WORKSPACE\Build_Output\${{ matrix.architecture }}"
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+
+          msbuild "$env:SOLUTION" `
+            /m `
+            /p:Configuration=Release `
+            '/p:Platform=Any CPU' `
+            /p:PlatformTarget=${{ matrix.architecture }} `
+            /p:OutputPath="$output\" `
+            /verbosity:minimal
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Build failed for ${{ matrix.architecture }}"
+          }
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sandogh-Emam-Hossein-${{ matrix.architecture }}
+          path: Build_Output/${{ matrix.architecture }}/
+          if-no-files-found: error
+
