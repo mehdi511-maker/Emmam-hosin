@@ -74,14 +74,32 @@ jobs:
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v2
 
+      
       - name: Restore NuGet packages
         shell: pwsh
         run: |
-          nuget restore "$env:SOLUTION"
+          $rid = if ("${{ matrix.architecture }}" -eq "x64") {
+            "win-x64"
+          } else {
+            "win-x86"
+          }
+
+          dotnet restore "$env:PROJECT_DIR\SandoghEmamHossein.csproj" `
+            -p:RuntimeIdentifier=$rid
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "NuGet restore failed for $rid"
+          }
 
       - name: Build application
         shell: pwsh
         run: |
+          $rid = if ("${{ matrix.architecture }}" -eq "x64") {
+            "win-x64"
+          } else {
+            "win-x86"
+          }
+
           $output = "$env:GITHUB_WORKSPACE\Build_Output\${{ matrix.architecture }}"
 
           New-Item -ItemType Directory -Force $output | Out-Null
@@ -89,14 +107,16 @@ jobs:
           msbuild "$env:PROJECT_DIR\SandoghEmamHossein.csproj" `
             /m `
             /p:Configuration=Release `
-            '/p:Platform=AnyCPU' `
+            /p:Platform=AnyCPU `
+            /p:RuntimeIdentifier=$rid `
             /p:PlatformTarget=${{ matrix.architecture }} `
             /p:OutputPath="$output\" `
             /verbosity:minimal
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Build failed."
+            throw "Build failed for $rid"
           }
+
 
       - name: Prepare Portable Package
         shell: pwsh
