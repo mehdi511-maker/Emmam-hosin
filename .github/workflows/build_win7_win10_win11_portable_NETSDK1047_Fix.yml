@@ -16,7 +16,7 @@ jobs:
       - name: Extract project ZIP
         shell: pwsh
         run: |
-          $zip = Join-Path $env:GITHUB_WORKSPACE 'Sandogh_Emam_Hossein_Win7_Win10_Win11_.zip'
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'Sandogh_Emam_Hossein_Win7_Win10_Win11.zip'
           if (-not (Test-Path $zip)) { throw "Project ZIP not found in repository root." }
           $destination = Join-Path $env:RUNNER_TEMP 'sandogh-source'
           New-Item -ItemType Directory -Force -Path $destination | Out-Null
