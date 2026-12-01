@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'Sandogh_Emam_Hossein_Win7_Win10_Win11_Portable.zip'
+      - 'Sandogh_Emam_Hossein_Win7_Win10_Win11.zip'
       - '.github/workflows/build.yml'
 
 jobs:
